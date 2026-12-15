@@ -1,102 +1,111 @@
 # svg-utils
 
-Конвертер SVG → PNG, JPG и ICO на Rust. Поддерживает аргументы командной строки
-и интерактивный запуск без аргументов.
-
-## Запуск с аргументами
+Convert an SVG to PNG, JPG, or ICO, or pack a folder of SVG and PNG icons into one PNG atlas.
 
 ```sh
-cargo run --release -- icon.svg -s 256x128 -o icon.png
-cargo run --release -- 'https://example.com/icon.svg' -s 32x32 -f ico -o icon.ico
-cargo run --release -- --input '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="7"/></svg>' -s 32x16 -o icon.jpg
-cat icon.svg | cargo run --release -- - -s 16x16 -o small.png
+svg-utils logo.svg -s 256 -o logo.png
+svg-utils atlas ./icons --square --lua -o ui.png
 ```
 
-После сборки те же аргументы можно передать непосредственно бинарному файлу:
+The second command creates `ui.png` and `ui.lua`. The Lua file tells you where each icon sits in the atlas.
+
+## Install
+
+You need Rust 1.88 or newer and Cargo.
 
 ```sh
-./target/release/svg-utils icon.svg --size 256x128 --output icon.png
-./target/release/svg-utils --help
+git clone https://github.com/Nellored/svg-utils.git
+cd svg-utils
+cargo install --path . --locked
+svg-utils --version
 ```
 
-| Аргумент | Значение |
+If your shell can't find `svg-utils`, add Cargo's bin directory to your PATH. On Linux and macOS, run `export PATH="$HOME/.cargo/bin:$PATH"`.
+
+## Convert an SVG
+
+The output extension sets the format. A single number gives you a square image. Use `WIDTHxHEIGHT` for a rectangle.
+
+```sh
+svg-utils logo.svg -s 256x128 -o banner.jpg
+svg-utils logo.svg -s 48 -o favicon.ico
+svg-utils - -s 64 -o logo.png < logo.svg
+```
+
+You can also pass an HTTP(S) URL or a quoted SVG string in place of a file. With no options, `svg-utils logo.svg` writes a 32×32 `output.png`.
+
+Images fit inside the requested size without cropping or stretching. PNG and ICO keep transparency. JPG uses a white background. ICO supports up to 256×256 pixels.
+
+## Build an atlas
+
+Pass files in the order you want them to appear, or pass a folder to sort them by filename. The tool skips subfolders.
+
+```sh
+svg-utils atlas home.svg search.png settings.svg -s 32 --gap 2 -o toolbar.png
+svg-utils atlas ./icons --mode svg --lines 2 -s 64 -o actions.png
+svg-utils atlas ./icons --mode png --square -o sprites.png
+```
+
+The 100×32 toolbar has three 32×32 icons with two 2-pixel gaps and no outer padding.
+
+| Option | What it does |
 | --- | --- |
-| `<SVG>` или `-i`, `--input` | Файл, HTTP(S)-ссылка, SVG-код или `-` для чтения stdin |
-| `-s`, `--size` | Размер через `x`; по умолчанию `32x32` |
-| `-f`, `--format` | `png`, `jpg`, `jpeg`, `ico` |
-| `-o`, `--output` | Путь сохранения; по умолчанию `output.<формат>` |
-| `-h`, `--help` | Справка |
-| `-V`, `--version` | Версия |
+| `-s`, `--size` | Sets each icon's size. Defaults to 32×32. |
+| `--mode` | Selects `svg`, `png`, or both (`svg+png`, the default). |
+| `--lines N` | Arranges icons in N rows. Defaults to one row. |
+| `--square` | Picks the smallest square grid that fits all icons. Requires square cells. Use it instead of `--lines`. |
+| `--gap N` | Adds N transparent pixels between rows and columns. Defaults to 0. |
+| `--lua` | Writes a Lua file next to the PNG. |
+| `-o`, `--output` | Sets the output path. Defaults to `atlas.png`. |
 
-Формат определяется по расширению выходного файла, если `--format` не указан.
-Если не указан ни формат, ни расширение, используется PNG. Пропущенное расширение
-добавляется автоматически. Явно указанный формат должен совпадать с расширением.
-Поддерживается запись `--size=256x128`. Для пути, начинающегося с `-`, используйте
-`--input=...` или поставьте `--` перед позиционным источником.
+Icons fill the grid from left to right, then top to bottom. Empty cells stay transparent. Save the atlas outside the input folder so the next run doesn't pick it up as another icon.
 
-При запуске с аргументами вопросов нет: ошибки завершают программу с ненулевым кодом,
-включая попытку записи в существующий файл. Без аргументов включается интерактивный режим.
-
-## Запуск
-
-Нужен Rust 1.88 или новее.
+## Look up an icon in Lua
 
 ```sh
-cargo run --release
+svg-utils atlas home.svg chevron-down.svg mouse.png --square --lua -o ui.png
 ```
 
-После сборки можно запускать непосредственно `target/release/svg-utils`
-(на Windows — `target\release\svg-utils.exe`). Для первой сборки требуется доступ к crates.io.
+This creates a 64×64 PNG and the following `ui.lua` file.
 
-1. Введите прямую HTTP(S)-ссылку на SVG, путь к локальному файлу или вставьте SVG-код.
-   Многострочный код считывается до полного XML-документа. Если код некорректный,
-   завершите ввод отдельной строкой `END` — программа покажет ошибку и предложит повторить ввод.
-2. Выберите формат: `1` / `png`, `2` / `jpg` / `jpeg`, `3` / `ico`.
-3. Выберите пресет: `1` → `16x16`, `2` → `32x32`, `3` → `32x16`.
-   Для своего размера выберите `4` или `x`, затем введите, например, `256x128`.
-   Можно сразу ввести `256x128` вместо номера пресета.
-4. Введите путь для сохранения. По умолчанию — `output.png`, `output.jpg` или `output.ico`
-   в текущей директории. Пропущенное расширение добавляется автоматически.
-   Существующие файлы не перезаписываются: программа предложит другой путь.
+```lua
+local atlas = {
+    Path = 'ui.png',
+    Columns = 2,
+    Rows = 2,
+    Width = 32,
+    Height = 32,
+    Icons = {
+        ['home'] = 1,
+        ['chevron-down'] = 2,
+        ['mouse'] = 3,
+    },
+}
 
-Enter выбирает PNG, размер 32×32 и стандартное имя файла на соответствующих шагах.
-
-## Пример
-
-```text
-SVG > <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="7" fill="tomato"/></svg>
-Формат: [1] PNG  [2] JPG  [3] ICO [1]: png
-Выберите пресет или введите размер (example: 256x128) [2]: x
-Choose size (example: 256x128): 256x128
-Сохранить как [output.png]: icon.png
-Готово: icon.png (256x128, PNG)
+return atlas
 ```
 
-## Поведение и ограничения
+Indices start at 1. To get the top-left pixel of an icon, subtract 1 first.
 
-- Итоговый файл имеет указанный размер в пикселях. SVG вписывается по центру с сохранением
-  пропорций, без обрезки. При несовпадении пропорций остаются поля.
-- PNG и ICO сохраняют прозрачность; JPG получает белый фон, качество 95.
-- ICO содержит одно изображение выбранного размера; каждая сторона — от 1 до 256 пикселей.
-  Поддерживается также прямоугольный размер, например 32×16.
-- Размер PNG/JPG ограничен 16 777 216 пикселями, SVG — 16 МиБ; тайм-аут загрузки — 30 секунд.
-- Для текста используются установленные системные шрифты. Отсутствующий шрифт может
-  изменить вид текста; для переносимости преобразуйте текст в контуры.
-- SVG рендерится через [resvg](https://docs.rs/resvg/). Встроенные изображения `data:`
-  поддерживаются; внешние изображения по файловым путям и URL не загружаются.
-  JavaScript и браузерные возможности вроде `foreignObject` не исполняются.
-- Для загрузки SVG применяется `reqwest` с TLS через rustls; для кодирования —
-  [image](https://docs.rs/image/).
-
-## Проверка
-
-```sh
-cargo test
-cargo clippy --all-targets -- -D warnings
-cargo fmt --check
+```lua
+local atlas = dofile('ui.lua')
+local i = atlas.Icons.mouse - 1
+local gap = atlas.Gap or 0
+local x = (i % atlas.Columns) * (atlas.Width + gap)
+local y = math.floor(i / atlas.Columns) * (atlas.Height + gap)
+print(x, y) -- 0, 32
 ```
 
-Тесты проверяют размеры, многострочный ввод, повторный выбор недопустимого размера ICO,
-декодирование всех трёх форматов, прозрачность и белый фон JPG. Сквозные CLI-тесты
-проверяют чтение файла, SVG-кода и stdin, аргументы, значения по умолчанию, ошибки,
-защиту существующих файлов и сохранение интерактивного режима.
+Keys come from filenames without extensions, so `home.svg` and `home.png` need different names when you use `--lua`. For Garry's Mod, saving to `materials/unisono/ui.png` sets `Path` to `unisono/ui.png`.
+
+## Interactive use
+
+Run `svg-utils` or `svg-utils atlas` without arguments for prompts in Russian. For a square atlas with a Lua file, run `bash scripts/build-atlas.sh`. The script saves both files beside itself.
+
+Use `svg-utils --help` or `svg-utils atlas --help` to see the available options.
+
+## Limits
+
+- Existing files are never overwritten.
+- Each input file can be up to 16 MiB. The output image, including gaps and empty cells, can contain up to 16,777,216 pixels.
+- SVG text uses system fonts. Embed images as data URLs because the renderer skips external image references.

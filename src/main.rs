@@ -8,6 +8,8 @@ use std::{
     time::Duration,
 };
 
+mod atlas;
+
 const MAX_INPUT: usize = 16 * 1024 * 1024;
 const MAX_PIXELS: u64 = 16_777_216;
 
@@ -41,11 +43,13 @@ const HELP: &str = "svg-utils — SVG → PNG / JPG / ICO
 
 Без аргументов: интерактивный режим.
 С аргументами: svg-utils <SVG> [ОПЦИИ]
+Атлас: svg-utils atlas ПАПКА --square -s 32 --lua -o icons.png
+Подробнее: svg-utils atlas --help
 
 SVG — путь к файлу, HTTP(S)-ссылка, SVG-код в кавычках или - для stdin.
 
   -i, --input <SVG>      Источник вместо позиционного аргумента
-  -s, --size <WxH>       Размер через x (по умолчанию 32x32)
+  -s, --size <WxH>       32 или 256x128 (по умолчанию 32x32)
   -f, --format <FORMAT>  png, jpg, jpeg или ico
   -o, --output <PATH>    Выходной файл (по умолчанию output.<формат>)
   -h, --help             Справка
@@ -132,7 +136,7 @@ fn load_source(source: &str) -> Result<Vec<u8>> {
     let source = source.trim().trim_start_matches('\u{feff}');
     if source.starts_with('<') {
         if source.len() > MAX_INPUT {
-            bail!("SVG превышает 16 МиБ.");
+            bail!("Файл превышает 16 МиБ.");
         }
         Ok(source.as_bytes().to_vec())
     } else if source.starts_with("https://") || source.starts_with("http://") {
@@ -161,7 +165,7 @@ fn read_limited(reader: impl Read) -> Result<Vec<u8>> {
     let mut data = Vec::new();
     reader.take((MAX_INPUT + 1) as u64).read_to_end(&mut data)?;
     if data.len() > MAX_INPUT {
-        bail!("SVG превышает 16 МиБ.");
+        bail!("Файл превышает 16 МиБ.");
     }
     Ok(data)
 }
@@ -185,7 +189,7 @@ fn read_source(input: &mut impl BufRead) -> Result<Vec<u8>> {
                     break;
                 }
                 if svg.len() + next.len() + 1 > MAX_INPUT {
-                    bail!("SVG превышает 16 МиБ.");
+                    bail!("Файл превышает 16 МиБ.");
                 }
                 svg.push('\n');
                 svg.push_str(&next);
@@ -209,7 +213,7 @@ fn download(url: &str) -> Result<Vec<u8>> {
         .build()?
         .get(url)
         .send()
-        .context("Не удалось загрузить SVG")?
+        .context("Не удалось загрузить файл")?
         .error_for_status()
         .context("Сервер вернул ошибку")?;
     read_limited(response)
@@ -219,7 +223,7 @@ fn parse_size(value: &str) -> Result<(u32, u32)> {
     let normalized = value.trim().to_lowercase().replace('×', "x");
     let (width, height) = normalized
         .split_once('x')
-        .context("Введите размер через x, например 256x128")?;
+        .unwrap_or((&normalized, &normalized));
     let width: u32 = width.trim().parse().context("Некорректная ширина")?;
     let height: u32 = height.trim().parse().context("Некорректная высота")?;
     if width == 0 || height == 0 {
@@ -239,13 +243,13 @@ fn choose_size(input: &mut impl BufRead, format: Format) -> Result<(u32, u32)> {
     loop {
         let choice = prompt(
             input,
-            "Выберите пресет или введите размер (example: 256x128) [2]: ",
+            "Выберите пресет или введите размер (например: 256x128) [2]: ",
         )?;
         let value = match choice.trim() {
             "1" => "16x16".to_string(),
             "" | "2" => "32x32".to_string(),
             "3" => "32x16".to_string(),
-            "4" | "x" => prompt(input, "Choose size (example: 256x128): ")?,
+            "4" | "x" => prompt(input, "Введите размер (например: 256x128): ")?,
             value => value.to_string(),
         };
         match parse_size(&value) {
@@ -282,6 +286,10 @@ fn parse_svg(data: &[u8]) -> Result<usvg::Tree> {
 }
 
 fn render(tree: &usvg::Tree, width: u32, height: u32, format: Format) -> Result<Vec<u8>> {
+    encode_pixmap(&rasterize(tree, width, height)?, format)
+}
+
+fn rasterize(tree: &usvg::Tree, width: u32, height: u32) -> Result<tiny_skia::Pixmap> {
     let mut pixmap = tiny_skia::Pixmap::new(width, height)
         .context("Не удалось выделить память для изображения")?;
     let size = tree.size();
@@ -295,6 +303,11 @@ fn render(tree: &usvg::Tree, width: u32, height: u32, format: Format) -> Result<
         (height as f32 - size.height() * scale) / 2.0,
     );
     resvg::render(tree, transform, &mut pixmap.as_mut());
+    Ok(pixmap)
+}
+
+fn encode_pixmap(pixmap: &tiny_skia::Pixmap, format: Format) -> Result<Vec<u8>> {
+    let (width, height) = (pixmap.width(), pixmap.height());
     let mut encoded = Vec::new();
     if format == Format::Jpg {
         // Composite premultiplied RGBA onto white before JPEG encoding.
@@ -395,6 +408,9 @@ fn save(input: &mut impl BufRead, data: &[u8], format: Format) -> Result<PathBuf
 
 fn run() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|a| a == "atlas") {
+        return atlas::run(args.into_iter().skip(1).collect());
+    }
     if args.first().is_some_and(|a| a == "--help" || a == "-h") {
         println!("{HELP}");
         return Ok(());
